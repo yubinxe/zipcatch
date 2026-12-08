@@ -323,7 +323,27 @@ def main():
     # 이 버전의 원천 시점이 달라졌으면(또는 알 수 없으면) 그 버전 타일을 전부 새 원천으로 다시 만든다
     refresh = bool(prev) and prev.get('build') != build and not a.only_missing
 
-    pins = (json.load(open(a.pins)) if a.pins else s.get(a.api, timeout=60).json())['pins']
+    def fetch_pins():
+        # 운영 공개 API — 잠깜의 5xx·시간 초과로 하루를 잃지 않게 몇 번 다시 물어본다.
+        # (2026-12-09 수동 실행에서 200 이 아닌 응답을 받고 'pins' 가 없어 KeyError 로 죽었다)
+        why = '아직 묻지 못함'
+        for i in range(4):
+            try:
+                r = s.get(a.api, timeout=90)
+                if r.status_code == 200:
+                    body = r.json()
+                    if isinstance(body.get('pins'), list):
+                        return body['pins']
+                    why = '200 이지만 pins 없음: ' + json.dumps(body, ensure_ascii=False)[:200]
+                else:
+                    why = f'HTTP {r.status_code}: {r.text[:200]}'
+            except Exception as e:
+                why = f'{type(e).__name__}: {e}'
+            if i < 3:
+                time.sleep(2 ** (i + 1))
+        raise SystemExit(f'공고 좌표를 읽지 못했습니다 — {a.api} ({why})')
+
+    pins = json.load(open(a.pins))['pins'] if a.pins else fetch_pins()
     need = {}
     for p in pins + EXTRA:
         pv = p.get('provenance')
