@@ -19,6 +19,9 @@
   - 그 빌드가 배포에서 내려갔으면(--build auto 로 고른 최신 빌드와 다르면) 그 버전의 타일을 전부 새 원천으로 다시 만든다.
     이때 한 장이라도 실패하면 매니페스트를 쓰지 않고 실패로 멈춘다 — 두 원천 시점이 섞인 버전을 만들지 않는다.
     새 원천에 그 자리 자료가 아예 없으면 예전 타일은 지운다(남기면 원천이 둘이 된다).
+    매니페스트의 build 를 그대로 --build 로 넘겼는데 그것이 내려갔으면, 멈추지 않고 최신 빌드로 대신하고 경고를 남긴다
+    (워크플로가 매니페스트 값을 넘기는 구조라 여기서 멈추면 매일 같은 실패만 쌓인다).
+    사람이 다른 날짜를 정해 넘겼는데 없으면, 추측하지 않고 쓸 수 있는 날짜를 알려 주고 멈춘다.
     (--only-missing 을 주면 섞이는 것을 알면서 빠진 타일만 채운다. 복구용.)
   - 원천 시점 자체를 바꾸지 않고 새 판을 옆에 두고 싶으면 --version v2 로 만들고 앱의 매니페스트 import 를 함께 옮긴다.
 
@@ -90,13 +93,24 @@ def candidates(sess):
     return [(today - timedelta(days=i)).strftime('%Y%m%d') for i in range(30)]
 
 
-def resolve_build(sess, want):
-    """이번에 쓸 원천 빌드 날짜. want 가 auto/빈 값이면 지금 받을 수 있는 최신 빌드."""
+def resolve_build(sess, want, pinned=None):
+    """이번에 쓸 원천 빌드 날짜. want 가 auto/빈 값이면 지금 받을 수 있는 최신 빌드.
+
+    want 가 이 버전의 원천 시점(pinned = 매니페스트의 build)인데 그 빌드가 배포에서 내려갔다면,
+    최신 빌드로 대신하고 대신했다고 크게 알린다. 워크플로가 매니페스트의 build 를 그대로 넘기는
+    구조라 여기서 멈추면 매일 같은 실패만 쌓이고 새 타일은 하나도 못 만든다(2026-12-04 실제).
+    사람이 다른 날짜를 정해 넘겼는데 그 빌드가 없으면, 추측하지 않고 쓸 수 있는 날짜를 알려 주고 멈춘다.
+    """
     if want and want != 'auto':
         if not (len(want) == 8 and want.isdigit()):
             raise SystemExit(f'--build 은 YYYYMMDD 또는 auto 입니다: {want}')
         if serves(sess, want):
-            return want
+            return want, None
+        if pinned and want == pinned:
+            for d in candidates(sess):
+                if serves(sess, d):
+                    return d, f'매니페스트의 원천 빌드 {pinned} 이(가) 배포에서 내려갔습니다(404) — {d} 로 이 버전 타일을 다시 만듭니다.'
+            raise SystemExit(f'원천 빌드 {want} 이(가) 내려갔고, 받을 수 있는 다른 빌드도 찾지 못했습니다 — Protomaps 배포 상태를 확인하세요.')
         usable = [d for d in candidates(sess) if serves(sess, d)][:3]
         raise SystemExit(
             f'원천 빌드 {want} 은(는) 더 이상 배포되지 않습니다(Protomaps 보관 기간이 지났습니다). '
@@ -104,7 +118,7 @@ def resolve_build(sess, want):
         )
     for d in candidates(sess):
         if serves(sess, d):
-            return d
+            return d, None
     raise SystemExit('지금 받을 수 있는 Protomaps 빌드를 찾지 못했습니다 — 배포 상태를 확인하세요.')
 
 
@@ -300,7 +314,16 @@ def main():
             local.s.headers['User-Agent'] = 'zipcatch-spatial-build/1.0 (+https://zipcatch.vercel.app)'
         return local.s
 
-    build = resolve_build(sess(), a.build)
+    root = os.path.join(ROOT, a.version)
+    prev = read_manifest(os.path.join(root, 'manifest.json')) or {}
+    build, substituted = resolve_build(sess(), a.build, prev.get('build'))
+    if substituted:
+        # 매니페스트가 가리키던 원천이 내려가 최신 빌드로 대신했다 — 실행 화면과 요약에 남긴다
+        print(f'::warning title=원천 빌드 대체::{substituted}')
+        print(f'warn: {substituted}', file=sys.stderr)
+        if os.environ.get('GITHUB_STEP_SUMMARY'):
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as fh:
+                fh.write(f'### 원천 빌드 대체\n\n{substituted}\n')
     url = pmtiles_url(build)
 
     def get(off, ln):
@@ -318,13 +341,11 @@ def main():
     meta = rd.metadata()
     s = sess()
 
-    root = os.path.join(ROOT, a.version)
-    prev = read_manifest(os.path.join(root, 'manifest.json')) or {}
     # 이 버전의 원천 시점이 달라졌으면(또는 알 수 없으면) 그 버전 타일을 전부 새 원천으로 다시 만든다
     refresh = bool(prev) and prev.get('build') != build and not a.only_missing
 
     def fetch_pins():
-        # 운영 공개 API — 잠깜의 5xx·시간 초과로 하루를 잃지 않게 몇 번 다시 물어본다.
+        # 운영 공개 API — 잠깐의 5xx·시간 초과로 하루를 잃지 않게 몇 번 다시 물어본다.
         # (2026-12-09 수동 실행에서 200 이 아닌 응답을 받고 'pins' 가 없어 KeyError 로 죽었다)
         why = '아직 묻지 못함'
         for i in range(4):
@@ -427,7 +448,7 @@ def main():
     with open(os.path.join(root, 'manifest.json'), 'w') as fh:
         json.dump(manifest, fh, ensure_ascii=False, separators=(',', ':'))
     print(json.dumps({
-        'build': build, 'mode': 'refresh' if refresh else 'add', 'prevBuild': prev.get('build') or None,
+        'build': build, 'requested': a.build, 'mode': 'refresh' if refresh else 'add', 'prevBuild': prev.get('build') or None,
         'needed': len(need), **counts, 'tiles': len(tiles),
     }, ensure_ascii=False))
     if counts['failed']:
