@@ -14,6 +14,8 @@ import SaveButton from './SaveButton'
 import CompareToggle from './battle/CompareToggle'
 import CommuteExplorer from './CommuteExplorer'
 import TransitAccess from './TransitAccess'
+import RegionHealth from './RegionHealth'
+import { FEATURES } from '@/lib/features'
 import NoticeTitleMorph from './NoticeTitleMorph'
 import ComplexLauncher from './complex/ComplexLauncher'
 import { wonFull } from './complex/ComplexParts'
@@ -1057,6 +1059,12 @@ export default function NoticeDetail({ id }: { id: string }) {
                 <NearbyStores lat={property.lat} lng={property.lng} approximate={property.geoSource === 'NAME'} />
               </section>
             )}
+          {/* 지역 진단 — 시·군·구의 상대 위치(국토연구원 국토건강지수). 단지 평가가 아니다 */}
+          {!isSample && FEATURES.regionHealth && (
+            <section className="cs-sa-doc__sec">
+              <RegionHealth id={property.id} />
+            </section>
+          )}
           {!isSample && (
             <section className="cs-sa-doc__sec">
               <TransitAccess id={property.id} />
