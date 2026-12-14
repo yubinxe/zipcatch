@@ -1,0 +1,112 @@
+/**
+ * 지역 진단(국토건강지수) — 공고의 시·군·구를 하나로 정하는가, 정하지 못하면 비우는가.  실행: npm test
+ * 원천 자료는 저장소에 두지 않는다 — 형식만 같은 작은 표로 시험한다.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { indexSigungu, matchSigungu, parseValues, readRegion, headline } from '../lib/consumer/region-health.ts'
+
+const sig = (sig_cd, sido_nm_k, sig_nm_k) => ({
+  sig_cd,
+  sido_cd: sig_cd.slice(0, 2),
+  sido_nm_k,
+  sig_nm_k,
+  city_key: sido_nm_k === sig_nm_k ? sido_nm_k : `${sido_nm_k} ${sig_nm_k}`,
+})
+const SIG = [
+  sig('11140', '서울특별시', '중구'),
+  sig('11740', '서울특별시', '강동구'),
+  sig('26110', '부산광역시', '중구'),
+  sig('28260', '인천광역시', '서구'),
+  sig('28110', '인천광역시', '중구'),
+  sig('28140', '인천광역시', '동구'),
+  sig('26140', '부산광역시', '서구'),
+  sig('29170', '광주광역시', '북구'),
+  sig('29110', '광주광역시', '동구'),
+  sig('46150', '전라남도', '순천시'),
+  sig('36110', '세종특별자치시', '세종특별자치시'),
+  sig('41460', '경기도', '용인시'),
+  sig('42820', '강원특별자치도', '고성군'),
+  sig('48820', '경상남도', '고성군'),
+]
+const GU = { 처인구: { city: '용인시', province: '경기' } }
+const idx = indexSigungu(SIG)
+const m = input => matchSigungu(idx, input, GU)?.sig.sig_cd ?? null
+
+test('주소의 시·도와 시·군·구로 정한다 — 이름이 같은 구는 시·도로 가른다', () => {
+  assert.equal(m({ address: '서울특별시 중구 을지로' }), '11140')
+  assert.equal(m({ address: '부산광역시 중구 중앙동' }), '26110')
+  assert.equal(m({ address: '강원특별자치도 고성군 x' }), '42820')
+  assert.equal(m({ address: '강원도 고성군 x' }), '42820')
+  assert.equal(m({ address: '경상남도 고성군 x' }), '48820')
+})
+
+test('일반구는 시 단위로 — 지수는 용인시 전체를 잰다', () => {
+  assert.equal(m({ address: '경기도 용인시 처인구 모현읍' }), '41460')
+  assert.equal(m({ address: '', region: '처인구', province: '경기' }), '41460')
+})
+
+test('통합 시·도 이름은 옛 이름 양쪽을 보되 한쪽에만 있을 때만 고른다', () => {
+  assert.equal(m({ address: '전남광주통합특별시 북구 오치동' }), '29170')
+  assert.equal(m({ address: '전남광주통합특별시 순천시 x' }), '46150')
+})
+
+test('세종은 시·도가 곧 시·군·구다', () => {
+  assert.equal(m({ address: '세종특별자치시 한솔동 x' }), '36110')
+  assert.equal(m({ region: '세종', province: '세종' }), '36110')
+})
+
+test('시·도까지만 알거나, 시·도 없이 겹치는 이름이면 고르지 않는다', () => {
+  assert.equal(m({ address: '', region: '경기', province: '경기' }), null)
+  assert.equal(m({ address: '중구 어딘가', region: '중구', province: '' }), null)
+  assert.equal(m({ address: '', region: '고성군', province: '' }), null)
+  assert.equal(m({}), null)
+})
+
+test('주소가 없으면 시·군·구 이름과 시·도로 찾고, 그 근거를 남긴다', () => {
+  const r = matchSigungu(idx, { region: '서구', province: '부산' }, GU)
+  assert.equal(r?.sig.sig_cd, '26140')
+  assert.equal(r?.by, 'REGION_NAME')
+  assert.equal(matchSigungu(idx, { address: '부산광역시 서구 x' }, GU)?.by, 'ADDRESS')
+})
+
+const ITEMS = [
+  { item_cd: 'IBP', item_lv: 0, item_nm: '국토건강지수', sort_ord: 0 },
+  { item_cd: 'S2', item_lv: 1, item_nm: '인구활력도', sort_ord: 2, year_1: 2020, year_2: 2025 },
+  { item_cd: 'S1', item_lv: 1, item_nm: '공간구조효율성', sort_ord: 1, year_1: 2021, year_2: 2025 },
+  { item_cd: 'S3', item_lv: 1, item_nm: '재정건전성', sort_ord: 3, year_1: 2021, year_2: 2024 },
+  { item_cd: 'S1_01', item_lv: 2, item_nm: '세부', sort_ord: 1 },
+]
+const VALUES = [
+  { sig_cd: '11740', round_no: 1, items: JSON.stringify({ IBP: [60.94, 20, 10], S1: [70, 10, 10], S2: [50, 100, 6], S3: [40, 150, 4] }) },
+  { sig_cd: '11740', round_no: 2, items: '{ "IBP" : [63.04, 12, 10], "S1" : [72.5, 8, 10], "S2" : [45.2, 120, 5], "S3" : [80, 3, 10] }' },
+  { sig_cd: '26140', round_no: 2, items: '{ broken' },
+]
+
+test('부문은 원천의 순서대로, 강약은 2차 점수로 — 1차가 없으면 변화를 만들지 않는다', () => {
+  const v = parseValues(VALUES)
+  const s = SIG.find(x => x.sig_cd === '11740')
+  const h = readRegion(s, 'ADDRESS', ITEMS, v, 229)
+  assert.deepEqual(h.domains.map(d => d.code), ['S1', 'S2', 'S3'])
+  assert.deepEqual(h.strongest, ['재정건전성', '공간구조효율성'])
+  assert.deepEqual(h.weakest, ['인구활력도', '공간구조효율성'])
+  assert.equal(h.ibp.r2.score, 63)
+  assert.equal(h.ibp.r2.decile, 10)
+  assert.deepEqual(h.domains[1].years, { 1: 2020, 2: 2025 })
+  assert.equal(headline(h), '2차 63.0점 · 10분위(229곳 중 12위) · 1차보다 +2.1')
+})
+
+test('깨진 원천 행은 버린다 — 그 지역은 진단 없음', () => {
+  const v = parseValues(VALUES)
+  assert.equal(v.has('26140'), false)
+  assert.equal(readRegion(SIG.find(x => x.sig_cd === '26140'), 'ADDRESS', ITEMS, v, 229), null)
+})
+
+test('지수 뒤에 바뀐 인천 구는 앞선 단위가 하나일 때만 그리로 — 그 사실을 남긴다', () => {
+  const r = matchSigungu(idx, { address: '인천광역시 서해구 검암동' }, GU)
+  assert.equal(r?.sig.sig_cd, '28260')
+  assert.match(r?.via ?? '', /개편 전 인천 서구/)
+  assert.equal(m({ address: '인천광역시 영종구 운서동' }), '28110')
+  assert.equal(m({ address: '인천광역시 제물포구 x' }), null)
+  assert.equal(matchSigungu(idx, { address: '인천광역시 중구 x' }, GU)?.via, null)
+})

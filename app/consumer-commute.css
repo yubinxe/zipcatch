@@ -75,3 +75,74 @@
 .tx-row__dist b { font-size: 17px; color: var(--title); }
 .tx-row__dist small { font-size: 11px; color: var(--muted); }
 .tx-note { margin: 10px 0 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
+
+/* ── 지역 진단 · 국토건강지수(국토연구원) ─────────────────────
+   큰 숫자 하나, 열 줄의 가는 막대. 막대는 2차, 금빛 눈금은 1차. 색으로 좋고 나쁨을 칠하지 않는다 */
+.rh .rh-msg { margin: 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.rh .rh-lead { margin: 0 0 14px; font-size: 14px; color: var(--body); }
+.rh-lead strong { font-weight: 600; color: var(--title); }
+.rh-lead__by { font-size: 12px; color: var(--muted); }
+.rh-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 32px;
+  padding: 18px 0 16px;
+  border-top: 1px solid var(--title);
+  border-bottom: 1px solid var(--line);
+}
+.rh-hero__score { display: grid; grid-template-columns: auto auto; grid-template-areas: 'k k' 'n u'; align-items: baseline; column-gap: 6px; }
+.rh-hero__k { grid-area: k; margin-bottom: 4px; font-size: 11px; letter-spacing: 0.08em; color: var(--muted); }
+.rh-hero__score b {
+  grid-area: n;
+  font-family: var(--font-serif, 'Noto Serif KR', serif);
+  font-size: clamp(40px, 7vw, 52px);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--title);
+}
+.rh-hero__unit { grid-area: u; font-size: 13px; color: var(--muted); }
+.rh-hero__facts { display: flex; gap: 28px; margin: 0; }
+.rh-hero__facts div { display: grid; gap: 4px; }
+.rh-hero__facts dt { font-size: 11px; color: var(--muted); }
+.rh-hero__facts dd { margin: 0; font-size: 17px; font-weight: 600; color: var(--title); }
+.rh-hero__facts dd small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.rh .rh-sum { margin: 14px 0 6px; font-size: 14px; line-height: 1.7; color: var(--body); }
+.rh-sum b { font-weight: 600; color: var(--title); }
+.rh-list { display: grid; margin: 8px 0 0; padding: 0; list-style: none; }
+.rh-row {
+  display: grid;
+  grid-template-columns: minmax(0, 9.5em) minmax(0, 1fr) 5.2em;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.rh-row__name { display: grid; font-size: 13px; color: var(--title); }
+.rh-row__name small { font-size: 10.5px; color: var(--muted); }
+.rh-row__bar { position: relative; height: 4px; background: color-mix(in oklch, var(--line) 70%, transparent); }
+.rh-row__bar i { position: absolute; inset: 0 auto 0 0; background: var(--title); transition: width 600ms cubic-bezier(0.16, 1, 0.3, 1); }
+.rh-row__tick { position: absolute; top: -4px; width: 2px; height: 12px; margin-left: -1px; background: var(--gold, #B08D4F); }
+.rh-row__val { display: grid; justify-items: end; text-align: right; }
+.rh-row__val b { font-size: 15px; font-weight: 600; color: var(--title); }
+.rh-row__val small { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.rh-row__val em, .rh-hero__facts dd[data-dir] { font-style: normal; }
+.rh-row__none { grid-column: 2 / -1; font-size: 12px; color: var(--muted); }
+.rh .rh-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 10px 0 0; font-size: 11px; color: var(--muted); }
+.rh-legend > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.rh-legend__bar { display: inline-block; width: 16px; height: 4px; background: var(--title); }
+.rh-legend__tick { display: inline-block; width: 2px; height: 11px; background: var(--gold, #B08D4F); }
+.rh .rh-note { margin: 12px 0 0; font-size: 12px; line-height: 1.7; color: var(--muted); }
+.rh .rh-src { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.rh-src a { color: var(--title); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+.rh-src a:hover { text-decoration-color: currentColor; }
+@media (max-width: 520px) {
+  .rh-row { grid-template-columns: minmax(0, 1fr) 4.8em; grid-template-areas: 'name val' 'bar bar'; gap: 6px 12px; }
+  .rh-row__name { grid-area: name; }
+  .rh-row__bar { grid-area: bar; }
+  .rh-row__val { grid-area: val; }
+  .rh-hero__facts { gap: 20px; }
+}
+@media (prefers-reduced-motion: reduce) { .rh-row__bar i { transition: none; } }
