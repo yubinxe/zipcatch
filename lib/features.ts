@@ -33,4 +33,10 @@ export const FEATURES = {
    * 가격 보정 시나리오는 이 스위치와 무관하게 화면에 내지 않는다.
    */
   transitAccess: !off(process.env.NEXT_PUBLIC_FEATURE_TRANSIT_ACCESS),
+  /**
+   * 지역 진단 — 국토연구원 국토건강지수(IBP)를 공고의 시·군·구에 잇는다.
+   * 다른 스위치와 달리 '1' 일 때만 켜진다: 원천에 공공누리 표시가 없어 국토연구원과 이용 협의를 마친 뒤 켠다
+   * (lib/consumer/region-health.ts 머리말).
+   */
+  regionHealth: (process.env.NEXT_PUBLIC_FEATURE_REGION_HEALTH ?? '').trim() === '1',
 } as const

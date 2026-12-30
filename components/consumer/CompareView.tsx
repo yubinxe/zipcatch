@@ -13,6 +13,8 @@ import { ddayText, EmptyMark } from './NoticeCard'
 import BattleChart, { type BattleItem } from './battle/BattleChart'
 import { FEATURES } from '@/lib/features'
 import CommuteExplorer from './CommuteExplorer'
+import RegionHealthCompare from './RegionHealthCompare'
+import type { RegionHealth } from '@/lib/consumer/region-health'
 import ShareStudio from './ShareStudio'
 import NoticeTitleMorph from './NoticeTitleMorph'
 import { provinceOf } from '@/lib/consumer/classify'
@@ -131,7 +133,18 @@ function transitCell(t: TransitSummary | undefined): { text: string; dim?: boole
   return { text: '주소 미확인(산정 제외)', dim: true }
 }
 
-function buildLines(items: Detail[], transitMap: Record<string, TransitSummary>): Line[] {
+/** 지역 진단 한 칸 — 응답 그대로, 못 받은 것은 못 받았다고 */
+type RegionCell = { available: boolean; region: RegionHealth | null } | 'ERR'
+
+function regionCell(r: RegionCell | undefined): { text: string; dim?: boolean } {
+  if (!r) return { text: '확인 중', dim: true }
+  if (r === 'ERR') return { text: '불러오지 못함', dim: true }
+  const h = r.region
+  if (!r.available || !h?.ibp.r2) return { text: '시·군·구 미확정(제외)', dim: true }
+  return { text: `${h.ibp.r2.score.toFixed(1)}점 · ${h.ibp.r2.rank}위/${h.total} · ${h.cityKey.split(' ').pop()}${h.strongest[0] ? ` · 강점 ${h.strongest[0]}` : ''}` }
+}
+
+function buildLines(items: Detail[], transitMap: Record<string, TransitSummary>, regionMap: Record<string, RegionCell> = {}): Line[] {
   const col = <T,>(f: (d: Detail) => T) => items.map(f)
 
   const lines: Line[] = [
@@ -143,6 +156,15 @@ function buildLines(items: Detail[], transitMap: Record<string, TransitSummary>)
             label: '가까운 역',
             values: col(d => transitCell(transitMap[d.property.id])),
             note: '주소 이상으로 확인된 자리만 운행 중인 도시철도·광역전철 역까지 직선거리로 견줍니다.',
+          },
+        ]
+      : []),
+    ...(FEATURES.regionHealth
+      ? [
+          {
+            label: '지역 진단',
+            values: col(d => regionCell(regionMap[d.property.id])),
+            note: '국토연구원 국토건강지수(2차, 2025 기준) — 시·군·구의 전국 229곳 중 상대 위치입니다. 단지 평가가 아닙니다.',
           },
         ]
       : []),
@@ -205,6 +227,7 @@ export default function CompareView() {
 
   const [got, setGot] = useState<{ key: string; items: Detail[] }>({ key: '', items: [] })
   const [transitMap, setTransitMap] = useState<Record<string, TransitSummary>>({})
+  const [regionMap, setRegionMap] = useState<Record<string, RegionCell>>({})
   const [onlyDiff, setOnlyDiff] = useState(false)
   const key = ids.join(',')
   const loading = key !== '' && got.key !== key
@@ -235,6 +258,18 @@ export default function CompareView() {
         const next: Record<string, TransitSummary> = {}
         for (const [id, t] of pairs) if (t) next[id] = t
         setTransitMap(next)
+      })
+    }
+    if (FEATURES.regionHealth) {
+      Promise.all(
+        idList.map(async id => {
+          const r: RegionCell = await fetch(`/api/notices/${id}/region-health`)
+            .then(res => (res.ok ? (res.json() as Promise<RegionCell>) : ('ERR' as const)))
+            .catch(() => 'ERR' as const)
+          return [id, r] as const
+        }),
+      ).then(pairs => {
+        if (alive) setRegionMap(Object.fromEntries(pairs))
       })
     }
     return () => {
@@ -287,7 +322,7 @@ export default function CompareView() {
     )
   }
 
-  const lines = buildLines(items, transitMap)
+  const lines = buildLines(items, transitMap, regionMap)
   const diffCount = lines.filter(l => !allSame(l)).length
   const shown = onlyDiff ? lines.filter(l => !allSame(l)) : lines
 
@@ -344,6 +379,14 @@ export default function CompareView() {
       </header>
 
       {FEATURES.battle && items.length >= 2 && <BattleChart items={items.map(toBattle)} />}
+      {FEATURES.regionHealth && items.length >= 2 && (
+        <RegionHealthCompare
+          columns={items.map(d => {
+            const r = regionMap[d.property.id]
+            return { id: d.property.id, name: d.property.name, region: r && r !== 'ERR' && r.available ? r.region : null }
+          })}
+        />
+      )}
       {FEATURES.commute && items.length >= 2 && (
         <section className="cs-battle cs-battle--commute" aria-label="업무지구까지">
           <h2 className="cs-battle__t">업무지구까지</h2>
