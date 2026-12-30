@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { indexSigungu, matchSigungu, parseValues, readRegion, headline } from '../lib/consumer/region-health.ts'
+import { indexSigungu, matchSigungu, parseValues, readRegion, headline, buildContext, nearestPeers } from '../lib/consumer/region-health.ts'
 
 const sig = (sig_cd, sido_nm_k, sig_nm_k) => ({
   sig_cd,
@@ -109,4 +109,78 @@ test('지수 뒤에 바뀐 인천 구는 앞선 단위가 하나일 때만 그�
   assert.equal(m({ address: '인천광역시 영종구 운서동' }), '28110')
   assert.equal(m({ address: '인천광역시 제물포구 x' }), null)
   assert.equal(matchSigungu(idx, { address: '인천광역시 중구 x' }, GU)?.via, null)
+})
+
+/* ── 전국 맥락 — 분포·시·도 평균·닮은 지역·세부 지표 ── */
+
+const CTX_SIG = [
+  sig('11740', '서울특별시', '강동구'),
+  sig('11140', '서울특별시', '중구'),
+  sig('26110', '부산광역시', '중구'),
+  sig('41460', '경기도', '용인시'),
+  sig('42820', '강원특별자치도', '고성군'),
+]
+const CTX_ITEMS = [
+  { item_cd: 'IBP', item_lv: 0, item_nm: '국토건강지수', sort_ord: 0 },
+  { item_cd: 'S1', item_lv: 1, item_nm: '공간구조효율성', sort_ord: 1 },
+  { item_cd: 'S2', item_lv: 1, item_nm: '인구활력도', sort_ord: 2 },
+  { item_cd: 'S1_02', parent_cd: 'S1', item_lv: 2, item_nm: '나중 지표', sort_ord: 2, direction: 1, source: '원천 B', year_1: 2021, year_2: 2025 },
+  { item_cd: 'S1_01', parent_cd: 'S1', item_lv: 2, item_nm: '사고율', sort_ord: 1, direction: -1, source: '원천 A,\r\n 정의  설명', year_1: 2021, year_2: 2024 },
+  { item_cd: 'S2_01', parent_cd: 'S2', item_lv: 2, item_nm: '인구', sort_ord: 1, direction: 1 },
+]
+const row = (sig_cd, round_no, o) => ({ sig_cd, round_no, items: JSON.stringify(o) })
+const CTX_VALUES = [
+  row('11740', 2, { IBP: [60, 3, 9], S1: [70, 2, 9], S2: [40, 4, 4], S1_01: [80, 1, 10], S1_02: [55, 3, 6] }),
+  row('11740', 1, { IBP: [58, 4, 8], S1: [65, 3, 8], S2: [42, 3, 5], S1_01: [60, 2, 8] }),
+  row('11140', 2, { IBP: [70, 1, 10], S1: [90, 1, 10], S2: [50, 3, 6] }),
+  row('26110', 2, { IBP: [40, 4, 4], S1: [68, 3, 7], S2: [42, 2, 5] }),
+  row('41460', 2, { IBP: [65, 2, 10], S1: [30, 4, 2], S2: [90, 1, 10] }),
+  // 고성군은 한 부문이 빠져 있다 — 닮은 지역 견주기에서 빠진다
+  row('42820', 2, { IBP: [20, 5, 1], S1: [10, 5, 1] }),
+]
+
+test('전국 분포는 오름차순, 시·도 평균은 같은 시·도끼리만', () => {
+  const v = parseValues(CTX_VALUES)
+  const ctx = buildContext(CTX_SIG, CTX_ITEMS, v)
+  assert.deepEqual(ctx.dist.get('S1'), [10, 30, 68, 70, 90])
+  assert.deepEqual(ctx.dist.get('S2'), [40, 42, 50, 90])
+  assert.equal(ctx.sidoMean.get('서울특별시|S1'), 80)
+  assert.equal(ctx.sidoMean.get('부산광역시|S1'), 68)
+  const h = readRegion(CTX_SIG[0], 'ADDRESS', CTX_ITEMS, v, 5, null, ctx)
+  assert.equal(h.ibp.nationalMedian, 60)
+  assert.equal(h.domains[1].nationalMedian, 46)
+  assert.equal(h.ibp.sidoMean, 65)
+  assert.deepEqual(h.sido, { name: '서울특별시', count: 2 })
+})
+
+test('닮은 지역 — 부문 점수 거리 순, 자기와 빠진 부문이 있는 곳은 빼고', () => {
+  const v = parseValues(CTX_VALUES)
+  const ctx = buildContext(CTX_SIG, CTX_ITEMS, v)
+  const p = nearestPeers(ctx, '11740', v)
+  assert.deepEqual(p.map(x => x.sigCode), ['26110', '11140', '41460'])
+  assert.equal(p[0].distance, 2.8)
+  assert.equal(p[0].score, 40)
+  assert.deepEqual(nearestPeers(ctx, '42820', v), [])
+})
+
+test('세부 지표는 부문 아래 원천 순서로, 낮을수록 좋은 지표와 정리된 출처를 남긴다', () => {
+  const v = parseValues(CTX_VALUES)
+  const ctx = buildContext(CTX_SIG, CTX_ITEMS, v)
+  const h = readRegion(CTX_SIG[0], 'ADDRESS', CTX_ITEMS, v, 5, null, ctx)
+  const inds = h.domains[0].indicators
+  assert.deepEqual(inds.map(x => x.code), ['S1_01', 'S1_02'])
+  assert.equal(inds[0].lowerIsBetter, true)
+  assert.equal(inds[1].lowerIsBetter, false)
+  assert.equal(inds[0].source, '원천 A, 정의 설명')
+  assert.equal(inds[0].r1.score, 60)
+  assert.equal(inds[1].r1, null)
+  assert.deepEqual(h.domains[1].indicators.map(x => x.code), ['S2_01'])
+  assert.equal(h.domains[1].indicators[0].r2, null)
+})
+
+test('맥락 없이 불러도 깨지지 않는다 — 분포는 자기 하나', () => {
+  const v = parseValues(CTX_VALUES)
+  const h = readRegion(CTX_SIG[0], 'ADDRESS', CTX_ITEMS, v, 5)
+  assert.deepEqual(h.ibp.dist, [60])
+  assert.deepEqual(h.peers, [])
 })

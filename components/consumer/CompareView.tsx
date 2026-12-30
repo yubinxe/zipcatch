@@ -13,6 +13,8 @@ import { ddayText, EmptyMark } from './NoticeCard'
 import BattleChart, { type BattleItem } from './battle/BattleChart'
 import { FEATURES } from '@/lib/features'
 import CommuteExplorer from './CommuteExplorer'
+import RegionHealthCompare from './RegionHealthCompare'
+import type { RegionHealth } from '@/lib/consumer/region-health'
 import ShareStudio from './ShareStudio'
 import NoticeTitleMorph from './NoticeTitleMorph'
 import { provinceOf } from '@/lib/consumer/classify'
@@ -132,7 +134,7 @@ function transitCell(t: TransitSummary | undefined): { text: string; dim?: boole
 }
 
 /** 지역 진단 한 칸 — 응답 그대로, 못 받은 것은 못 받았다고 */
-type RegionCell = { available: boolean; region: { cityKey: string; ibp: { r2: { score: number; rank: number } | null }; total: number; strongest: string[] } | null } | 'ERR'
+type RegionCell = { available: boolean; region: RegionHealth | null } | 'ERR'
 
 function regionCell(r: RegionCell | undefined): { text: string; dim?: boolean } {
   if (!r) return { text: '확인 중', dim: true }
@@ -377,6 +379,14 @@ export default function CompareView() {
       </header>
 
       {FEATURES.battle && items.length >= 2 && <BattleChart items={items.map(toBattle)} />}
+      {FEATURES.regionHealth && items.length >= 2 && (
+        <RegionHealthCompare
+          columns={items.map(d => {
+            const r = regionMap[d.property.id]
+            return { id: d.property.id, name: d.property.name, region: r && r !== 'ERR' && r.available ? r.region : null }
+          })}
+        />
+      )}
       {FEATURES.commute && items.length >= 2 && (
         <section className="cs-battle cs-battle--commute" aria-label="업무지구까지">
           <h2 className="cs-battle__t">업무지구까지</h2>

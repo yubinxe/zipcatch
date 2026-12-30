@@ -1,11 +1,13 @@
 import guInCity from './gu-in-city.json'
 import {
+  buildContext,
   indexSigungu,
   matchSigungu,
   parseValues,
   readRegion,
   type IbpItem,
   type IbpSigungu,
+  type IbpContext,
   type IbpValueRow,
   type RegionHealth,
   type SigIndex,
@@ -46,6 +48,7 @@ interface Loaded {
   idx: SigIndex
   total: number
   values: ReturnType<typeof parseValues>
+  ctx: IbpContext
 }
 
 let memo: Loaded | null = null
@@ -61,7 +64,15 @@ async function load(): Promise<Loaded> {
       getJson<IbpSigungu>('sigungu'),
       getJson<IbpValueRow>('values'),
     ])
-    const loaded: Loaded = { at: Date.now(), items, idx: indexSigungu(sigungu), total: sigungu.length, values: parseValues(values) }
+    const parsed = parseValues(values)
+    const loaded: Loaded = {
+      at: Date.now(),
+      items,
+      idx: indexSigungu(sigungu),
+      total: sigungu.length,
+      values: parsed,
+      ctx: buildContext(sigungu, items, parsed),
+    }
     memo = loaded
     return loaded
   })()
@@ -80,5 +91,5 @@ export async function regionHealthFor(input: {
   const d = await load()
   const m = matchSigungu(d.idx, input, guInCity as Record<string, { city: string; province: string }>)
   if (!m) return null
-  return readRegion(m.sig, m.by, d.items, d.values, d.total, m.via)
+  return readRegion(m.sig, m.by, d.items, d.values, d.total, m.via, d.ctx)
 }

@@ -55,12 +55,38 @@ export interface Reading {
   decile: number
 }
 
+export interface IndicatorReading {
+  code: string
+  name: string
+  /** 원천이 적은 자료와 정의('출처, 정의') */
+  source: string | null
+  /** 원 지표가 낮을수록 좋은가. 점수는 이미 높을수록 좋게 환산돼 있다(부문 점수와 양의 상관으로 확인) */
+  lowerIsBetter: boolean
+  years: { 1: number | null; 2: number | null }
+  r1: Reading | null
+  r2: Reading | null
+}
+
 export interface DomainReading {
   code: string
   name: string
   years: { 1: number | null; 2: number | null }
   r1: Reading | null
   r2: Reading | null
+  /** 전국 229곳의 2차 점수(오름차순) — 이 지역이 분포의 어디에 있는지 그린다 */
+  dist: number[]
+  /** 같은 시·도 시·군·구들의 2차 평균 */
+  sidoMean: number | null
+  nationalMedian: number | null
+  indicators: IndicatorReading[]
+}
+
+export interface Peer {
+  sigCode: string
+  cityKey: string
+  score: number | null
+  /** 10개 부문 2차 점수의 유클리드 거리 */
+  distance: number
 }
 
 export interface RegionHealth {
@@ -71,8 +97,11 @@ export interface RegionHealth {
   /** 공고의 시·군·구가 지수 이후 개편돼 개편 전 단위로 잰 경우 그 설명 */
   via: string | null
   total: number
-  ibp: { r1: Reading | null; r2: Reading | null }
+  ibp: { r1: Reading | null; r2: Reading | null; dist: number[]; sidoMean: number | null; nationalMedian: number | null }
+  sido: { name: string; count: number }
   domains: DomainReading[]
+  /** 10개 부문의 결이 가장 닮은 시·군·구 셋 */
+  peers: Peer[]
   /** 2차 점수 기준 가장 높은·낮은 부문 둘씩 */
   strongest: string[]
   weakest: string[]
@@ -241,6 +270,74 @@ export function parseValues(rows: IbpValueRow[]): Map<string, { 1?: Record<strin
   return out
 }
 
+/* ── 전국 맥락 — 분포·시·도 평균·닮은 지역 ─────────────────── */
+
+const r1d = (n: number) => Math.round(n * 10) / 10
+const mean = (a: number[]) => (a.length ? r1d(a.reduce((x, y) => x + y, 0) / a.length) : null)
+function median(sorted: number[]): number | null {
+  if (!sorted.length) return null
+  const m = sorted.length >> 1
+  return r1d(sorted.length % 2 ? sorted[m] : (sorted[m - 1] + sorted[m]) / 2)
+}
+
+export interface IbpContext {
+  /** 항목 코드 → 전국 2차 점수(오름차순) */
+  dist: Map<string, number[]>
+  /** `${시·도}|${항목}` → 2차 평균 */
+  sidoMean: Map<string, number | null>
+  sidoCount: Map<string, number>
+  /** 시·군·구 코드 → 10개 부문 2차 점수(빠지면 NaN) */
+  vectors: Map<string, number[]>
+  domainCodes: string[]
+  sigByCode: Map<string, IbpSigungu>
+}
+
+/** 원천을 한 번 읽어 둔 뒤 모든 공고가 나눠 쓰는 전국 맥락 */
+export function buildContext(sigungu: IbpSigungu[], items: IbpItem[], values: ReturnType<typeof parseValues>): IbpContext {
+  const codes = ['IBP', ...items.filter(i => i.item_lv === 1).sort((a, b) => a.sort_ord - b.sort_ord).map(i => i.item_cd)]
+  const domainCodes = codes.slice(1)
+  const dist = new Map<string, number[]>()
+  const bucket = new Map<string, number[]>()
+  const sidoCount = new Map<string, number>()
+  const vectors = new Map<string, number[]>()
+  const sigByCode = new Map<string, IbpSigungu>()
+  for (const s of sigungu) {
+    sigByCode.set(s.sig_cd, s)
+    sidoCount.set(s.sido_nm_k, (sidoCount.get(s.sido_nm_k) ?? 0) + 1)
+    const r2 = values.get(s.sig_cd)?.[2]
+    if (!r2) continue
+    for (const c of codes) {
+      const sc = asReading(r2[c])?.score
+      if (sc === undefined) continue
+      dist.set(c, [...(dist.get(c) ?? []), sc])
+      const k = `${s.sido_nm_k}|${c}`
+      bucket.set(k, [...(bucket.get(k) ?? []), sc])
+    }
+    vectors.set(s.sig_cd, domainCodes.map(c => asReading(r2[c])?.score ?? NaN))
+  }
+  for (const a of dist.values()) a.sort((x, y) => x - y)
+  const sidoMean = new Map<string, number | null>()
+  for (const [k, a] of bucket) sidoMean.set(k, mean(a))
+  return { dist, sidoMean, sidoCount, vectors, domainCodes, sigByCode }
+}
+
+/** 10개 부문 점수의 결이 가장 가까운 시·군·구 — 빠진 부문이 있는 곳은 견주지 않는다 */
+export function nearestPeers(ctx: IbpContext, sigCode: string, values: ReturnType<typeof parseValues>, n = 3): Peer[] {
+  const me = ctx.vectors.get(sigCode)
+  if (!me || me.some(Number.isNaN)) return []
+  const out: Peer[] = []
+  for (const [code, v] of ctx.vectors) {
+    if (code === sigCode || v.some(Number.isNaN)) continue
+    const d = Math.sqrt(v.reduce((acc, x, i) => acc + (x - me[i]) ** 2, 0))
+    const s = ctx.sigByCode.get(code)
+    if (!s) continue
+    out.push({ sigCode: code, cityKey: s.city_key, score: asReading(values.get(code)?.[2]?.IBP)?.score ?? null, distance: r1d(d) })
+  }
+  return out.sort((a, b) => a.distance - b.distance).slice(0, n)
+}
+
+const cleanSource = (s: string | null | undefined) => (s ? s.replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim() : null)
+
 export function readRegion(
   sig: IbpSigungu,
   by: 'ADDRESS' | 'REGION_NAME',
@@ -248,9 +345,16 @@ export function readRegion(
   values: ReturnType<typeof parseValues>,
   total: number,
   via: string | null = null,
+  ctx: IbpContext = buildContext([sig], items, values),
 ): RegionHealth | null {
   const v = values.get(sig.sig_cd)
   if (!v) return null
+  const sido = sig.sido_nm_k
+  const ctxOf = (code: string) => {
+    const dist = ctx.dist.get(code) ?? []
+    return { dist, sidoMean: ctx.sidoMean.get(`${sido}|${code}`) ?? null, nationalMedian: median(dist) }
+  }
+  const lv2 = items.filter(i => i.item_lv === 2).sort((a, b) => a.sort_ord - b.sort_ord)
   const domains: DomainReading[] = items
     .filter(i => i.item_lv === 1)
     .sort((a, b) => a.sort_ord - b.sort_ord)
@@ -260,6 +364,18 @@ export function readRegion(
       years: { 1: i.year_1 ?? null, 2: i.year_2 ?? null },
       r1: asReading(v[1]?.[i.item_cd]),
       r2: asReading(v[2]?.[i.item_cd]),
+      ...ctxOf(i.item_cd),
+      indicators: lv2
+        .filter(x => x.parent_cd === i.item_cd)
+        .map(x => ({
+          code: x.item_cd,
+          name: x.item_nm,
+          source: cleanSource(x.source),
+          lowerIsBetter: x.direction === -1,
+          years: { 1: x.year_1 ?? null, 2: x.year_2 ?? null },
+          r1: asReading(v[1]?.[x.item_cd]),
+          r2: asReading(v[2]?.[x.item_cd]),
+        })),
     }))
   const scored = domains.filter(d => d.r2).sort((a, b) => b.r2!.score - a.r2!.score)
   return {
@@ -268,8 +384,10 @@ export function readRegion(
     matchedBy: by,
     via,
     total,
-    ibp: { r1: asReading(v[1]?.IBP), r2: asReading(v[2]?.IBP) },
+    ibp: { r1: asReading(v[1]?.IBP), r2: asReading(v[2]?.IBP), ...ctxOf('IBP') },
+    sido: { name: sido, count: ctx.sidoCount.get(sido) ?? 0 },
     domains,
+    peers: nearestPeers(ctx, sig.sig_cd, values),
     strongest: scored.slice(0, 2).map(d => d.name),
     weakest: scored.slice(-2).reverse().map(d => d.name),
   }
